@@ -1,0 +1,11 @@
+# output van het script
+results/
+gamma_study.csv
+*.png
+
+# Python
+__pycache__/
+.venv/
+
+# Mac
+.DS_Store
