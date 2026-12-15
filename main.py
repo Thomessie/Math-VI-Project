@@ -11,9 +11,6 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
-# ------------------------------------------------------------------
-# Data
-# ------------------------------------------------------------------
 # read the link data: one row per arc (link) of the network
 data = pd.read_csv("data/wind_network_07.csv")
 
@@ -65,9 +62,7 @@ def route_flows(f):
     return {NAME[t]: sum(f[a] for a in arcs_of(t)) for t in routes}
 
 
-# ------------------------------------------------------------------
 # Transmission problem (nominal if gamma is None, robust otherwise)
-# ------------------------------------------------------------------
 def solve(gamma=None, supply=SUPPLY, demand=DEMAND, cap=None):
     # supply, demand and cap can be changed for the sensitivity analysis in Step 1(d)
     if cap is None:
@@ -118,9 +113,7 @@ def solve(gamma=None, supply=SUPPLY, demand=DEMAND, cap=None):
     return {"model": m, "f": f, "flow": flow, "cap": cap_con, "north": north, "inter": inter, "res": res}
 
 
-# ------------------------------------------------------------------
 # Dual of the nominal problem (report, Step 1(a))
-# ------------------------------------------------------------------
 def solve_dual():
     D = sum(SUPPLY.values())
     s = {i: SUPPLY.get(i, 0) - DEMAND.get(i, 0) for i in nodes}
@@ -158,11 +151,9 @@ def solve_dual():
     return m, pi, mu, alpha, beta, gam
 
 
-# ------------------------------------------------------------------
 # Worst-case loss of a fixed plan f in corridor k (report, Step 2(d))
 # The inner LP  max sum d f xi  s.t. sum xi <= gamma, 0 <= xi <= 1
 # is solved by giving xi = 1 to the largest terms d*f (and a fraction to the next one).
-# ------------------------------------------------------------------
 def worst_case_loss(f, k, gamma):
     nominal = sum(l_nom[a] * f[a] for a in arcs_of(k))
     # sort the terms d_ij * f_ij from large to small and spend the budget gamma on the largest ones
@@ -177,9 +168,7 @@ def worst_case_loss(f, k, gamma):
     return nominal, extra
 
 
-# ------------------------------------------------------------------
 # Largest flow corridor k can carry with its capacities and robust reserve (report, Step 3)
-# ------------------------------------------------------------------
 def corridor_max(k, gamma):
     m = gp.Model()
     m.Params.OutputFlag = 0
@@ -388,9 +377,7 @@ for g in [0, 3, 6, 6.0658, 8]:
     mx = [corridor_max(k, g) for k in CORRIDORS]
     print("   Gamma", g, [round(v, 2) for v in mx], round(sum(mx) + 30, 2))
 
-# ------------------------------------------------------------------
 # Plots
-# ------------------------------------------------------------------
 # split the results into feasible and infeasible values of Gamma
 feas = study[study["feasible"]]
 infeas = study[~study["feasible"]]
