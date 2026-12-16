@@ -9,7 +9,6 @@ import gurobipy as gp
 from gurobipy import GRB
 import numpy as np
 import pandas as pd
-import os
 import matplotlib.pyplot as plt
 
 # Firstly, we prepare all the data needed for the assignment.
@@ -258,9 +257,6 @@ for plan, f in [("nominal", f_nom), ("robust", f_rob)]:
 # STEP 3: Numerical study for Gamma between 0 and 8
 print("\nSTEP 3")
 
-# Make an map called results
-os.makedirs("results", exist_ok=True)
-
 # Solve robust problem across grid of Gamma values
 rows = []
 for g in np.arange(0, 8.0001, 0.05):
@@ -271,7 +267,7 @@ for g in np.arange(0, 8.0001, 0.05):
     else:                                       
         rows.append([g, False, np.nan, np.nan, np.nan, np.nan, np.nan])
 study = pd.DataFrame(rows, columns=["gamma", "feasible", "cost", "North", "Central", "South", "Interconnector"])
-study.to_csv("results/gamma_study.csv", index=False)  
+study.to_csv("gamma_study.csv", index=False)  
 print(study[study["gamma"].round(2).isin(np.arange(0, 8.01, 0.5).round(2))].round(3).to_string(index=False))
 
 # Check binding duals just before the problem becomes infeasible (Gamma = 6.05)
@@ -295,7 +291,7 @@ plt.xlim(0, 8)
 plt.title("Optimal total cost of the robust problem against Γ")
 plt.legend(frameon=False)
 plt.tight_layout()
-plt.savefig("results/fig_cost_vs_gamma.png", dpi=200)
+plt.savefig("fig_cost_vs_gamma.png", dpi=200)
 
 # STEP 3(b): Plot total flow per corridor and interconnector against Gamma
 plt.figure(figsize=(7, 4))
@@ -310,5 +306,5 @@ plt.xlim(0, 8)
 plt.title("Flow per corridor against Γ (dotted: nominal solution)")
 plt.legend(frameon=False, loc="center right")
 plt.tight_layout()
-plt.savefig("results/fig_flows_vs_gamma.png", dpi=200)
+plt.savefig("fig_flows_vs_gamma.png", dpi=200)
 print("plots saved")
