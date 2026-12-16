@@ -11,16 +11,18 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
+# Firstly, we prepare all the data needed for the assignment.
 data = pd.read_csv("data/wind_network_07.csv")
 
-# nominal loss fraction and max deviation
+#  Preparing nominal loss fraction and max deviation
 data["l_nom"] = (data["loss_min"] + data["loss_max"]) / 2   
 data["d"] = (data["loss_max"] - data["loss_min"]) / 2      
 
+# Define the arcs and nodes
 arcs = list(data.index)
 nodes = sorted(set(data["start_node"]) | set(data["end_node"]))
 
-
+# Transform data to dictionaries so that we can work with the data in a mathematical way with key and value
 start = data["start_node"].to_dict()
 end = data["end_node"].to_dict()
 kind = data["link_type"].to_dict()
@@ -29,11 +31,11 @@ capacity = data["capacity_mwh"].to_dict()
 l_nom = data["l_nom"].to_dict()
 d = data["d"].to_dict()
 
-# arcs leaving and entering each node
+# Defining the arcs leaving and entering each node and put them in a dictionary
 out_arcs = {i: [a for a in arcs if start[a] == i] for i in nodes}
 in_arcs = {i: [a for a in arcs if end[a] == i] for i in nodes}
 
-# Supply, demand, corridors and reserves
+# Taking over the constants supply, demand, corridors and reserves from the assignment
 SUPPLY = {"N001": 280, "N002": 250, "N003": 240, "N004": 230}
 DEMAND = {"N093": 260, "N094": 240, "N095": 230, "N096": 270}
 
@@ -43,11 +45,11 @@ RESERVE = {"north_export": 5, "central_export": 36, "south_export": 10}
 NAME = {"north_export": "North", "central_export": "Central",
         "south_export": "South", "shared_interconnector": "Interconnector"}
 
-# All arcs of one type, e.g. arcs_of('central_export').
+# Function to find all arcs of one type, e.g. arcs_of('central_export').
 def arcs_of(link_type):
     return [a for a in arcs if kind[a] == link_type]
 
-# Index of the arc with a given link id, e.g. link('A0395').
+# Function to find index of the arc with a given link id, e.g. link('A0395').
 def link(link_id):
     return data.index[data["link_id"] == link_id][0]
 
@@ -58,9 +60,7 @@ def route_flows(f):
 
 
 # Solve nominal or robust transmission problem
-def solve(gamma=None, supply=SUPPLY, demand=DEMAND, cap=None):
-    if cap is None:
-        cap = capacity
+def solve(gamma=None, supply=SUPPLY, demand=DEMAND, cap=capacity):
     D = sum(supply.values())                                       
     s = {i: supply.get(i, 0) - demand.get(i, 0) for i in nodes}  
 
@@ -80,11 +80,11 @@ def solve(gamma=None, supply=SUPPLY, demand=DEMAND, cap=None):
    # Arc capacities
     cap_con = {a: m.addConstr(f[a] <= cap[a]) for a in arcs}
 
-    # transmission agreements
+    # Transmission agreements
     north = m.addConstr(gp.quicksum(f[a] for a in arcs_of("north_export")) >= 0.05 * D)
     inter = m.addConstr(gp.quicksum(f[a] for a in arcs_of("shared_interconnector")) <= 0.03 * D)
 
-    # reserve constraints
+    # Reserve constraints
     res = {}
     for k in CORRIDORS:
         nominal_loss = gp.quicksum(l_nom[a] * f[a] for a in arcs_of(k))
@@ -92,10 +92,10 @@ def solve(gamma=None, supply=SUPPLY, demand=DEMAND, cap=None):
             res[k] = m.addConstr(nominal_loss <= RESERVE[k])
         else:
             lam = m.addVar(lb=0)               
-            v = m.addVars(arcs_of(k), lb=0)   
+            u = m.addVars(arcs_of(k), lb=0)   
             for a in arcs_of(k):
-                m.addConstr(lam + v[a] >= d[a] * f[a])
-            res[k] = m.addConstr(nominal_loss + gamma * lam + v.sum() <= RESERVE[k])
+                m.addConstr(lam + u[a] >= d[a] * f[a])
+            res[k] = m.addConstr(nominal_loss + gamma * lam + u.sum() <= RESERVE[k])
 
     m.optimize()
     return {"model": m, "f": f, "flow": flow, "cap": cap_con, "north": north, "inter": inter, "res": res}
@@ -137,33 +137,12 @@ def solve_dual():
     return m, pi, mu, alpha, beta, gam
 
 
-# Worst-case loss for a fixed flow f
-def worst_case_loss(f, k, gamma):
-    nominal = sum(l_nom[a] * f[a] for a in arcs_of(k))
-    terms = sorted([d[a] * f[a] for a in arcs_of(k)], reverse=True)
-    extra, budget = 0, gamma
-    for w in terms:
-        take = min(1, budget)      
-        extra += take * w
-        budget -= take
-        if budget <= 0:
-            break
-    return nominal, extra
-
-
-# STEP 1
+# STEP 1(b): Compute
+# Solve Primal and Dual
 P = solve()
 f_nom = {a: P["f"][a].X for a in arcs}
 cost_nom = P["model"].ObjVal
 dual, pi, mu, alpha, beta, gam = solve_dual()
-print("optimal cost primal:", round(cost_nom, 4))
-print("optimal value dual :", round(dual.ObjVal, 4))
-for r, v in route_flows(f_nom).items():
-    print("  flow", r, round(v, 3))
-for k in CORRIDORS:
-    print("  nominal loss", NAME[k], round(sum(l_nom[a] * f_nom[a] for a in arcs_of(k)), 4))
-for t in CORRIDORS + ["shared_interconnector"]:
-    print("  links used", NAME[t], [(data.loc[a, "link_id"], round(f_nom[a], 2)) for a in arcs_of(t) if f_nom[a] > 1e-6])
 
 # Check complementary slackness
 largest = 0
@@ -178,22 +157,27 @@ for a in arcs:
         lhs += l_nom[a] * gam[t].X
     largest = max(largest, abs(f_nom[a] * (cost[a] - lhs)),
                   abs(mu[a].X * (capacity[a] - f_nom[a])))
+
+# STEP 1(b): Print Results
+print("\nSTEP 1(b)")
+print("optimal cost primal:", round(cost_nom, 4))
+print("optimal value dual :", round(dual.ObjVal, 4))
+for r, v in route_flows(f_nom).items():
+    print("  flow", r, round(v, 3))
+
 print("  largest complementary slackness product:", largest)
-print("  arcs with positive flow:", sum(f_nom[a] > 1e-6 for a in arcs))
-print("  saturated arcs:", sum(abs(f_nom[a] - capacity[a]) < 1e-6 for a in arcs),
-      " arcs with mu < 0:", sum(mu[a].X < -1e-6 for a in arcs))
 
 
-
-# Dual values and slacks 
-print("\nSTEP 1(c)  (dual value, slack)")
+# STEP 1(c): Dual values and slacks 
+print("\nSTEP 1(c)")
 print("  North agreement:", P["north"].Pi, P["north"].Slack)
 print("  Interconnector :", P["inter"].Pi, P["inter"].Slack)
 for k in CORRIDORS:
     print("  Reserve", NAME[k], ":", P["res"][k].Pi, round(P["res"][k].Slack, 4))
 
+
+# STEP 1(d)(i) supply N001 +1 and demand N096 +1 => D = 1001
 print("\nSTEP 1(d)")
-# (i) supply N001 +1 and demand N096 +1, so also D = 1001
 pred = (P["flow"]["N001"].Pi * 1 + P["flow"]["N096"].Pi * (-1)
         + P["north"].Pi * 0.05 + P["inter"].Pi * 0.03)
 print("  (i) pi_N001 =", P["flow"]["N001"].Pi, " pi_N096 =", P["flow"]["N096"].Pi)
@@ -204,7 +188,7 @@ new = solve(supply=sup, demand=dem)
 print("      new cost:", round(new["model"].ObjVal, 4), " actual change:", round(new["model"].ObjVal - cost_nom, 4))
 
 
-# (ii) capacity of Central link A0395 +1
+# STEP 1(d)(ii) capacity of Central link A0395 +1
 print("  (ii) Central links: flow, capacity, dual mu")
 for a in arcs_of("central_export"):
     print("      ", data.loc[a, "link_id"], round(f_nom[a], 2), capacity[a], P["cap"][a].Pi)
@@ -217,6 +201,21 @@ print("      predicted change:", P["cap"][a395].Pi,
 
 
 # STEP 2
+
+# Worst-case loss for a fixed flow f
+def worst_case_loss(f, k, gamma):
+    nominal = sum(l_nom[a] * f[a] for a in arcs_of(k))
+    terms = sorted([d[a] * f[a] for a in arcs_of(k)], reverse=True)
+    extra, budget = 0, gamma
+    for w in terms:
+        take = min(1, budget)      
+        extra += take * w
+        budget -= take
+        if budget <= 0:
+            break
+    return nominal, extra
+
+
 print("\nSTEP 2(b)  Gamma = 3")
 R = solve(gamma=3)
 f_rob = {a: R["f"][a].X for a in arcs}
