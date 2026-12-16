@@ -166,6 +166,13 @@ for r, v in route_flows(f_nom).items():
     print("  flow", r, round(v, 3))
 
 print("  largest complementary slackness product:", largest)
+for k in CORRIDORS:
+    print("  nominal loss", NAME[k], round(sum(l_nom[a] * f_nom[a] for a in arcs_of(k)), 4))
+for t in CORRIDORS + ["shared_interconnector"]:
+    print("  links used", NAME[t], [(data.loc[a, "link_id"], round(f_nom[a], 2)) for a in arcs_of(t) if f_nom[a] > 1e-6])
+print("  arcs with positive flow:", sum(f_nom[a] > 1e-6 for a in arcs))
+print("  saturated arcs:", sum(abs(f_nom[a] - capacity[a]) < 1e-6 for a in arcs),
+      " arcs with mu < 0:", sum(mu[a].X < -1e-6 for a in arcs))
 
 
 # STEP 1(c): Dual values and slacks 
@@ -200,9 +207,9 @@ print("      predicted change:", P["cap"][a395].Pi,
       " new cost:", round(new["model"].ObjVal, 4), " actual change:", round(new["model"].ObjVal - cost_nom, 4))
 
 
-# STEP 2
+# STEP 2: Robust problem (Gamma = 3) and worst-case losses
 
-# Worst-case loss for a fixed flow f
+# Nominal and worst-case extra loss for a fixed flow f
 def worst_case_loss(f, k, gamma):
     nominal = sum(l_nom[a] * f[a] for a in arcs_of(k))
     terms = sorted([d[a] * f[a] for a in arcs_of(k)], reverse=True)
@@ -216,6 +223,7 @@ def worst_case_loss(f, k, gamma):
     return nominal, extra
 
 
+# STEP 2(b): Solve robust problem for Gamma = 3 
 print("\nSTEP 2(b)  Gamma = 3")
 R = solve(gamma=3)
 f_rob = {a: R["f"][a].X for a in arcs}
@@ -224,6 +232,8 @@ print("  robust cost:", round(R["model"].ObjVal, 4), " increase:", round(R["mode
 nom_routes, rob_routes = route_flows(f_nom), route_flows(f_rob)
 for r in rob_routes:
     print("  flow", r, " robust", round(rob_routes[r], 3), " nominal", round(nom_routes[r], 3))
+
+# STEP 2(c): Print duals and link flows to compare robust vs nominal solution
 for k in CORRIDORS:
     print("  robust reserve dual", NAME[k], round(R["res"][k].Pi, 4))
 print("  agreement duals robust: north", R["north"].Pi, " inter", R["inter"].Pi)
@@ -234,6 +244,7 @@ for t in CORRIDORS + ["shared_interconnector"]:
             print("      ", data.loc[a, "link_id"], round(d[a], 4), round(f_nom[a], 2), round(f_rob[a], 2))
 
 
+# STEP 2(d): Compute worst-case losses over Lambda(3) and check reserves
 print("\nSTEP 2(d)  worst-case loss over Lambda(3)")
 for plan, f in [("nominal", f_nom), ("robust", f_rob)]:
     for k in CORRIDORS:
@@ -242,9 +253,11 @@ for plan, f in [("nominal", f_nom), ("robust", f_rob)]:
         print(f"  {plan:8s} {NAME[k]:8s} nominal {nominal:.4f} + extra {extra:.4f} = {nominal + extra:.4f}"
               f"  (reserve {RESERVE[k]})  {status}")
 
-# STEP 3
+
+# STEP 3: Numerical study for Gamma between 0 and 8
 print("\nSTEP 3")
-# Solve robust problem for Gamma in [0, 8]
+
+# Solve robust problem across grid of Gamma values
 rows = []
 for g in np.arange(0, 8.0001, 0.05):
     S = solve(gamma=g)
@@ -254,20 +267,19 @@ for g in np.arange(0, 8.0001, 0.05):
     else:                                       
         rows.append([g, False, np.nan, np.nan, np.nan, np.nan, np.nan])
 study = pd.DataFrame(rows, columns=["gamma", "feasible", "cost", "North", "Central", "South", "Interconnector"])
-study.to_csv("results/gamma_study.csv", index=False)  
+study.to_csv("gamma_study.csv", index=False)  
 print(study[study["gamma"].round(2).isin(np.arange(0, 8.01, 0.5).round(2))].round(3).to_string(index=False))
 
+# Check binding duals just before the problem becomes infeasible (Gamma = 6.05)
+S = solve(gamma=6.05)
+print("  duals at Gamma 6.05 : Central reserve", round(S["res"]["central_export"].Pi, 3),
+      " interconnector", round(S["inter"].Pi, 3))
 
-for g in [6.05]:
-    S = solve(gamma=g)
-    print("  duals at Gamma", g, ": Central reserve", round(S["res"]["central_export"].Pi, 3),
-          " interconnector", round(S["inter"].Pi, 3))
-
-# Plots
+# Split feasible and infeasible solutions
 feas = study[study["feasible"]]
 infeas = study[~study["feasible"]]
 
-# Figure 1: cost vs Gamma
+# STEP 3(a): Plot optimal total cost against Gamma
 plt.figure(figsize=(7, 4))
 plt.plot(feas["gamma"], feas["cost"], color="#257de0", lw=2, label="optimal robust cost")
 plt.axhline(cost_nom, color="#9c9c9c", lw=1, ls="--", label="nominal cost")
@@ -279,9 +291,9 @@ plt.xlim(0, 8)
 plt.title("Optimal total cost of the robust problem against Γ")
 plt.legend(frameon=False)
 plt.tight_layout()
-plt.savefig("results/fig_cost_vs_gamma.png", dpi=200)
+plt.savefig("fig_cost_vs_gamma.png", dpi=200)
 
-# Figure 2: flows vs Gamma
+# STEP 3(b): Plot total flow per corridor and interconnector against Gamma
 plt.figure(figsize=(7, 4))
 colors = {"North": "#257de0", "Central": "#f47230", "South": "#00b894", "Interconnector": "#f2a600"}
 for r, c in colors.items():
@@ -294,5 +306,5 @@ plt.xlim(0, 8)
 plt.title("Flow per corridor against Γ (dotted: nominal solution)")
 plt.legend(frameon=False, loc="center right")
 plt.tight_layout()
-plt.savefig("results/fig_flows_vs_gamma.png", dpi=200)
+plt.savefig("fig_flows_vs_gamma.png", dpi=200)
 print("plots saved")
